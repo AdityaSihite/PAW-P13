@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini POS Kasir + Asisten AI (React)</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body { font-family: sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; background: #f8fafc; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    .card { background: white; padding: 1.25rem; border-radius: 8px; border: 1px solid #e2e8f0; }
+    input, select, textarea, button { padding: 0.5rem; margin-top: 0.35rem; margin-bottom: 0.75rem; width: 100%; box-sizing: border-box; }
+    button { background: #2563eb; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary { background: #475569; }
+    button.danger { background: #dc2626; }
+    .badge-ai { display: inline-block; background: #dbeafe; color: #1e40af; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: bold; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useEffect, useRef, useState } = React;
+    const API_URL = "http://127.0.0.1:8001";
+
+    function App() {
+      const [kategoriList, setKategoriList] = useState([]);
+      const [items, setItems] = useState([]);
+      const [kodeItem, setKodeItem] = useState("");
+      const [nama, setNama] = useState("");
+      const [catatan, setCatatan] = useState("");
+      const [harga, setHarga] = useState("");
+      const [stok, setStok] = useState("");
+      const [kategoriId, setKategoriId] = useState("");
+
+      const [memuatAI, setMemuatAI] = useState(false);
+      const [galatAI, setGalatAI] = useState("");
+      const [saranAI, setSaranAI] = useState(null);
+      const abortRef = useRef(null);
+
+      async function muatData() {
+        const [resKat, resItem] = await Promise.all([
+          fetch(API_URL + "/kategori"),
+          fetch(API_URL + "/item"),
+        ]);
+        const dataKat = await resKat.json();
+        const dataItem = await resItem.json();
+        setKategoriList(dataKat);
+        setItems(dataItem);
+        if (dataKat.length > 0 && !kategoriId) {
+          setKategoriId(String(dataKat[0].id));
+        }
+      }
+
+      useEffect(() => { muatData(); }, []);
+
+      async function mintaSaranAI() {
+        setGalatAI("");
+        setMemuatAI(true);
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        try {
+          const res = await fetch(API_URL + "/ai/saran-produk", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              nama_produk: nama || "Produk Baru",
+              catatan_mentah: catatan || "Produk minuman segar kemasan siap saji",
+            }),
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error("Gagal meminta saran AI (status " + res.status + ")");
+          const data = await res.json();
+          setSaranAI(data);
+          const cocok = kategoriList.find(
+            (k) => k.nama.toLowerCase() === data.kategori_disarankan.toLowerCase()
+          );
+          if (cocok) setKategoriId(String(cocok.id));
+        } catch (err) {
+          setGalatAI(err.name === "AbortError" ? "Permintaan saran AI dibatalkan." : err.message);
+        } finally {
+          setMemuatAI(false);
+          abortRef.current = null;
+        }
+      }
+
+      function batalSaranAI() {
+        if (abortRef.current) abortRef.current.abort();
+      }
+
+      async function simpanProduk(e) {
+        e.preventDefault();
+        const res = await fetch(API_URL + "/item", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kode_item: kodeItem,
+            nama,
+            harga: Number(harga),
+            stok: Number(stok),
+            kategori_id: Number(kategoriId),
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.detail || "Gagal menyimpan");
+          return;
+        }
+        setKodeItem(""); setNama(""); setCatatan(""); setHarga(""); setStok("");
+        setSaranAI(null);
+        await muatData();
+      }
+
+      return (
+        <div>
+          <h1>Mini POS Kasir & Asisten Produk AI</h1>
+          <div className="grid">
+            <div className="card">
+              <h2>Tambah Produk + Saran AI</h2>
+              <form onSubmit={simpanProduk}>
+                <label>Kode Item</label>
+                <input value={kodeItem} onChange={(e) => setKodeItem(e.target.value)} placeholder="POS-002" required />
+
+                <label>Nama Produk</label>
+                <input value={nama} onChange={(e) => setNama(e.target.value)} placeholder="Matcha Latte Dingin" required />
+
+                <label>Catatan / Deskripsi Mentah (untuk AI)</label>
+                <textarea rows="2" value={catatan} onChange={(e) => setCatatan(e.target.value)} placeholder="Minuman teh hijau susu dingin ukuran cup besar" />
+
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" className="secondary" onClick={mintaSaranAI} disabled={memuatAI}>
+                    {memuatAI ? "Memproses AI..." : "Minta Saran AI"}
+                  </button>
+                  {memuatAI && (
+                    <button type="button" className="danger" onClick={batalSaranAI}>Batalkan</button>
+                  )}
+                </div>
+
+                {memuatAI && <p style={{ color: "#0369a1" }}>Sedang meminta saran AI (perkiraan 2 detik)...</p>}
+                {galatAI && <p style={{ color: "#dc2626" }}>{galatAI}</p>}
+
+                {saranAI && (
+                  <div style={{ background: "#f1f5f9", padding: 10, borderRadius: 6, marginBottom: 10 }}>
+                    <span className="badge-ai">Dibuat AI</span>
+                    <small style={{ display: "block", marginTop: 4 }}>Hasil saran dapat diedit sebelum disimpan:</small>
+                    <label>Ringkasan Deskripsi (dapat diedit)</label>
+                    <textarea
+                      rows="2"
+                      value={saranAI.deskripsi_ringkas}
+                      onChange={(e) => setSaranAI({ ...saranAI, deskripsi_ringkas: e.target.value })}
+                    />
+                  </div>
+                )}
+
+                <label>Kategori (dapat diedit)</label>
+                <select value={kategoriId} onChange={(e) => setKategoriId(e.target.value)} required>
+                  {kategoriList.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
+                </select>
+
+                <label>Harga (Rp)</label>
+                <input type="number" min="0" value={harga} onChange={(e) => setHarga(e.target.value)} required />
+
+                <label>Stok</label>
+                <input type="number" min="0" value={stok} onChange={(e) => setStok(e.target.value)} required />
+
+                <button type="submit">Simpan ke PostgreSQL</button>
+              </form>
+            </div>
+
+            <div className="card">
+              <h2>Daftar Produk PostgreSQL</h2>
+              <table>
+                <thead>
+                  <tr><th>Kode</th><th>Nama</th><th>Harga</th><th>Stok</th></tr>
+                </thead>
+                <tbody>
+                  {items.map((it) => (
+                    <tr key={it.id}>
+                      <td>{it.kode_item}</td>
+                      <td>{it.nama}</td>
+                      <td>Rp {Number(it.harga).toLocaleString("id-ID")}</td>
+                      <td>{it.stok}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+  </script>
+</body>
+</html>
